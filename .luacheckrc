@@ -20,6 +20,8 @@ read_globals = {
     "GetCursorPosition",
     "issecretvalue",
     "IsShiftKeyDown",
+    "IsControlKeyDown",
+    "IsMetaKeyDown",
     "IsModifierKeyDown",
     "IsMouseButtonDown",
     "SetCursor",

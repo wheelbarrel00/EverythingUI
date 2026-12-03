@@ -587,7 +587,94 @@ case("text measured before the dialog was on screen is sized again a frame later
     ok(f._h < 200, "a dialog closed before the frame passed is left alone")
 end)
 
+-- MINOR 62: a link box asked to close on a copy closes a moment after Ctrl+C or Cmd+C in its field, as
+-- Escape would, and only the dialog that heard the keys.
+case("closeOnCopy closes the link box a moment after Ctrl+C, and nothing else does", function()
+    local env, _, ui = setup()
+    local delays = {}
+    env.C_Timer.After = function(d, fn) delays[#delays + 1] = d env.timers[#env.timers + 1] = fn end
+    local cancels, accepts = 0, 0
+    local function link(extra)
+        local o = { title = "EQ Objective Tracker", text = "Copy the link below:", button1 = "Close",
+                    hasEditBox = true, editBoxText = "https://a.example", readOnly = true, closeOnCopy = true,
+                    onCancel = function() cancels = cancels + 1 end, onAccept = function() accepts = accepts + 1 end }
+        for k, v in pairs(extra or {}) do o[k] = v end
+        return o
+    end
+    local function press(key)
+        env.timers, delays = {}, {}
+        local h = ui._dialog.edit:GetScript("OnKeyDown")
+        ok(type(h) == "function", "the field has a key handler")
+        if h then h(ui._dialog.edit, key) end
+    end
+
+    ui:ShowDialog(link())
+    local f = ui._dialog
+    env.ctrl = true
+    press("C")
+    ok(f:IsShown(), "still up on the press itself, so the copy lands first")
+    ok(#env.timers == 1 and delays[1] == 0.1, "one close queued, a tenth of a second out: " .. tostring(delays[1]))
+    env.runTimers()
+    ok(not f:IsShown(), "then the dialog closes")
+    ok(cancels == 1 and accepts == 0, "as Escape does, through onCancel once: " .. cancels .. " " .. accepts)
+
+    ui:ShowDialog(link())
+    env.ctrl = false
+    press("C")
+    ok(#env.timers == 0, "C alone queues nothing")
+    env.ctrl = true
+    for _, key in ipairs({ "V", "A", "X", "c", "LCTRL" }) do
+        press(key)
+        ok(#env.timers == 0, "Ctrl with " .. key .. " queues nothing")
+    end
+    env.ctrl = false
+    env.IsMetaKeyDown = function() return true end
+    press("C")
+    ok(#env.timers == 1, "Cmd+C on a Mac queues the close too")
+    env.runTimers()
+    ok(not f:IsShown() and cancels == 2, "and closes it")
+    env.IsMetaKeyDown = function() return false end
+
+    ui:ShowDialog(link({ closeOnCopy = false }))
+    env.ctrl = true
+    press("C")
+    ok(#env.timers == 0 and f:IsShown(), "closeOnCopy false leaves the box up")
+    local never = link()
+    never.closeOnCopy = nil
+    ui:ShowDialog(never)
+    press("C")
+    ok(#env.timers == 0 and f:IsShown(), "and so does a box that never asked")
+    env.IsMetaKeyDown = nil
+    ui:ShowDialog(link())
+    env.ctrl = false
+    press("C")
+    ok(#env.timers == 0, "a client with no Cmd key call raises nothing and closes nothing")
+
+    -- A dialog opened before the close lands is not the one that heard the keys.
+    ui:ShowDialog(link())
+    env.ctrl = true
+    press("C")
+    local queued = env.timers
+    local before = cancels
+    ui:ShowDialog(confirm({ onCancel = function() cancels = cancels + 100 end }))
+    ok(cancels == before + 1, "the link box is closed by the next dialog, as any dialog is")
+    env.timers = queued
+    env.runTimers()
+    ok(f:IsShown() and f.opts ~= nil and cancels == before + 1, "and the late close leaves the next dialog up")
+    env.ctrl = false
+end)
+
 case("ShowDialog checks what it is given, and the error names the caller", function()
+    local _, _, ui0 = setup()
+    ok(not pcall(ui0.ShowDialog, ui0, confirm({ closeOnCopy = "yes", hasEditBox = true })), "closeOnCopy must be a boolean")
+    ok(pcall(ui0.ShowDialog, ui0, confirm({ closeOnCopy = true, hasEditBox = true })), "closeOnCopy with a field is accepted")
+    local noField, noFieldErr = pcall(function()
+        local r = ui0:ShowDialog(confirm({ closeOnCopy = true }))
+        return r
+    end)
+    ok(not noField and tostring(noFieldErr):find("closeOnCopy needs hasEditBox", 1, true) ~= nil
+       and tostring(noFieldErr):find("test_dialog.lua", 1, true) ~= nil,
+       "closeOnCopy with no field is refused, pointing at the caller: " .. tostring(noFieldErr))
     local _, _, ui = setup()
     ok(not pcall(ui.ShowDialog, ui, { title = "T", text = "X" }), "no button1 is refused")
     ok(not pcall(ui.ShowDialog, ui, { text = "X", button1 = "OK" }), "no title is refused")
